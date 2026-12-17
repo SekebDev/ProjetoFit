@@ -4,10 +4,27 @@ import { ArrowLeft, Check, Pencil, Play } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import type { Plan } from "@workout/shared";
+import {
+  groupSupersets,
+  phaseForWeek,
+  planWeek,
+  type Plan,
+  type PlanExercise,
+} from "@workout/shared";
 import { PlanEditor } from "@/components/PlanEditor";
 import { useActivatePlan, usePlan, useUpdatePlan } from "@/lib/hooks/usePlans";
 import { MUSCLE_META } from "@/lib/meta";
+import {
+  describePhase,
+  exerciseName,
+  formatReps,
+  formatRest,
+  formatRir,
+  formatWeeks,
+  techniqueLabel,
+} from "@/lib/prescription";
+import { diaLocal } from "@/lib/timezone";
+import { cn } from "@/lib/utils";
 
 export default function PlanDetailPage() {
   const params = useParams<{ id: string }>();
@@ -104,7 +121,9 @@ function PlanView({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
         </div>
 
         {plan.notes ? (
-          <p className="mt-3 text-sm text-[var(--muted)]">{plan.notes}</p>
+          <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[var(--muted)]">
+            {plan.notes}
+          </p>
         ) : null}
 
         {plan.isActive ? (
@@ -123,6 +142,8 @@ function PlanView({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
           </button>
         )}
       </header>
+
+      <Fases plan={plan} />
 
       <div className="space-y-3">
         {plan.days.map((day, index) => (
@@ -152,33 +173,130 @@ function PlanView({ plan, onEdit }: { plan: Plan; onEdit: () => void }) {
             </div>
 
             <ul className="divide-y">
-              {day.exercises.map((pe) => (
-                <li key={pe.id} className="flex items-center gap-3 px-4 py-3">
-                  <span
-                    aria-hidden
-                    className="h-8 w-1 shrink-0 rounded-full"
-                    style={{
-                      background: MUSCLE_META[pe.exercise.muscleGroup].color,
-                    }}
+              {groupSupersets(day.exercises).flatMap(({ group, items }) =>
+                items.map((pe, i) => (
+                  <ExercicioDoPlano
+                    key={pe.id}
+                    pe={pe}
+                    posicao={group ? `${group}${i + 1}` : null}
+                    proximo={
+                      group && i < items.length - 1 ? `${group}${i + 2}` : null
+                    }
                   />
-                  <Link
-                    href={`/exercises/${pe.exercise.slug}`}
-                    className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
-                  >
-                    {pe.exercise.name}
-                  </Link>
-                  <span className="shrink-0 font-[family-name:var(--font-mono-face)] text-xs tabular-nums text-[var(--muted)]">
-                    {pe.sets}×{pe.repScheme}
-                  </span>
-                  <span className="hidden shrink-0 font-[family-name:var(--font-mono-face)] text-xs tabular-nums text-[var(--muted-2)] sm:inline">
-                    {pe.restSec}s
-                  </span>
-                </li>
-              ))}
+                )),
+              )}
             </ul>
           </section>
         ))}
       </div>
     </>
+  );
+}
+
+/** O calendario do plano, com a fase desta semana em destaque. */
+function Fases({ plan }: { plan: Plan }) {
+  const phases = plan.phases ?? [];
+  if (phases.length === 0) return null;
+  const semana = plan.isActive ? planWeek(plan.startDate, diaLocal()) : null;
+  const atual = phaseForWeek(phases, semana);
+
+  return (
+    <section className="mb-3 overflow-hidden rounded-xl border bg-[var(--surface)]">
+      <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+        <h2 className="font-[family-name:var(--font-display-face)] text-base font-bold">
+          Fases
+        </h2>
+        {semana !== null ? (
+          <span className="font-[family-name:var(--font-mono-face)] text-xs text-[var(--muted-2)]">
+            você está na semana {semana}
+          </span>
+        ) : null}
+      </div>
+      <ul className="divide-y">
+        {phases.map((f) => {
+          const ajustes = describePhase(f, (o) => plan.days[o]?.name);
+          return (
+            <li
+              key={f.startWeek}
+              aria-current={f === atual ? "step" : undefined}
+              className={cn(
+                "px-4 py-3 text-sm",
+                f === atual && "bg-[var(--m-shoulders)]/10",
+              )}
+            >
+              <p className="font-medium">
+                {formatWeeks(f)} · {f.name}
+              </p>
+              {ajustes.length > 0 ? (
+                <p className="mt-0.5 font-[family-name:var(--font-mono-face)] text-xs text-[var(--muted-2)]">
+                  {ajustes.join(" · ")}
+                </p>
+              ) : null}
+              {f.notes ? (
+                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                  {f.notes}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function ExercicioDoPlano({
+  pe,
+  posicao,
+  proximo,
+}: {
+  pe: PlanExercise;
+  posicao: string | null;
+  proximo: string | null;
+}) {
+  const detalhes = [
+    formatRir(pe.rirMin, pe.rirMax),
+    proximo
+      ? `direto para ${proximo}`
+      : `descanso ${formatRest(pe.restSec, pe.restMaxSec)}`,
+    techniqueLabel(pe),
+    pe.optional ? "opcional" : null,
+  ].filter(Boolean);
+
+  return (
+    <li
+      className={cn(
+        "flex gap-3 px-4 py-3",
+        posicao && "bg-[var(--m-shoulders)]/5",
+      )}
+    >
+      <span
+        aria-hidden
+        className="w-1 shrink-0 rounded-full"
+        style={{ background: MUSCLE_META[pe.exercise.muscleGroup].color }}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <Link
+            href={`/exercises/${pe.exercise.slug}`}
+            className="min-w-0 text-sm font-medium hover:underline"
+          >
+            {posicao ? `${posicao}. ` : ""}
+            {exerciseName(pe)}
+          </Link>
+          <span className="shrink-0 font-[family-name:var(--font-mono-face)] text-xs tabular-nums text-[var(--muted)]">
+            {pe.sets}×{formatReps(pe)}
+          </span>
+        </div>
+        <p className="mt-0.5 font-[family-name:var(--font-mono-face)] text-[11px] text-[var(--muted-2)]">
+          {detalhes.join(" · ")}
+        </p>
+        {pe.notes ? (
+          <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+            {pe.notes}
+          </p>
+        ) : null}
+      </div>
+    </li>
   );
 }

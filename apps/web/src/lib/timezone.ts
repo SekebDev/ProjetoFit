@@ -8,3 +8,10 @@
 export function fusoDoNavegador(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+/** O dia no calendario de quem esta usando, como "AAAA-MM-DD". */
+export function diaLocal(quando: Date = new Date()): string {
+  const mes = String(quando.getMonth() + 1).padStart(2, "0");
+  const dia = String(quando.getDate()).padStart(2, "0");
+  return `${quando.getFullYear()}-${mes}-${dia}`;
+}

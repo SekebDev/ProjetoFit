@@ -2,10 +2,30 @@
 
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import type { CreatePlanInput, Exercise, Plan } from "@workout/shared";
-import { MAX_DAYS_PER_PLAN, PlanExerciseInputSchema } from "@workout/shared";
+import {
+  CreatePlanSchema,
+  MAX_DAYS_PER_PLAN,
+  MAX_RIR,
+  PlanExerciseInputSchema,
+  SUPERSET_GROUPS,
+  TECHNIQUES,
+  type CreatePlanInput,
+  type Exercise,
+  type Plan,
+  type PlanExercise,
+  type PlanExerciseInput,
+  type Technique,
+  type TechniqueScope,
+} from "@workout/shared";
 import { ExercisePicker } from "@/components/ExercisePicker";
+import {
+  PhasesEditor,
+  toDraftPhases,
+  toPhases,
+  type DraftPhase,
+} from "@/components/PhasesEditor";
 import { MUSCLE_META } from "@/lib/meta";
+import { TECHNIQUE_META } from "@/lib/prescription";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_SETS = 3;
@@ -17,7 +37,35 @@ interface DraftExercise {
   sets: number;
   repScheme: string;
   restSec: number;
+  label: string;
+  perSide: boolean;
+  rirMin: number | null;
+  rirMax: number | null;
+  restMaxSec: number | null;
+  technique: Technique | null;
+  techniqueScope: TechniqueScope;
+  optional: boolean;
+  notes: string;
+  /**
+   * Faz bi-set com o exercicio de cima. A letra (A, B...) so nasce ao salvar:
+   * pedir a letra aqui deixaria montar um bi-set de um exercicio so.
+   */
+  comAnterior: boolean;
 }
+
+/** Campos que um exercicio recem-adicionado traz vazios. */
+const SEM_DETALHES = {
+  label: "",
+  perSide: false,
+  rirMin: null,
+  rirMax: null,
+  restMaxSec: null,
+  technique: null,
+  techniqueScope: "LAST",
+  optional: false,
+  notes: "",
+  comAnterior: false,
+} satisfies Partial<DraftExercise>;
 
 interface DraftDay {
   key: string;
@@ -55,7 +103,38 @@ const CAMPO_LABEL: Record<string, string> = {
   sets: "séries",
   repScheme: "reps",
   restSec: "descanso",
+  restMaxSec: "o descanso máximo",
+  rirMin: "as repetições sobrando",
+  rirMax: "as repetições sobrando",
+  label: "o nome no plano",
+  notes: "as orientações",
 };
+
+/** Exercicios do rascunho -> o que o servidor espera, com as letras dos bi-sets. */
+function toExercisesInput(exercises: DraftExercise[]): PlanExerciseInput[] {
+  let letra = -1;
+  return exercises.map((ex, i) => {
+    const junta = i > 0 && ex.comAnterior;
+    const puxaOProximo = exercises[i + 1]?.comAnterior ?? false;
+    if (!junta && puxaOProximo) letra += 1;
+    return {
+      exerciseId: ex.exercise.id,
+      label: ex.label.trim() || null,
+      sets: ex.sets,
+      repScheme: ex.repScheme,
+      perSide: ex.perSide,
+      rirMin: ex.rirMin,
+      rirMax: ex.rirMax,
+      restSec: ex.restSec,
+      restMaxSec: ex.restMaxSec,
+      supersetGroup: junta || puxaOProximo ? SUPERSET_GROUPS[letra] : null,
+      technique: ex.technique,
+      techniqueScope: ex.techniqueScope,
+      optional: ex.optional,
+      notes: ex.notes.trim() || null,
+    };
+  });
+}
 
 /**
  * Primeiro problema do rascunho, em portugues, ou null se esta tudo certo.
@@ -64,25 +143,31 @@ const CAMPO_LABEL: Record<string, string> = {
  * garantiria que uma hora as duas versoes divergem. Sem isto o submit ia com
  * sets=0 e voltava um "Dados invalidos" que nao dizia qual campo.
  */
-function primeiroProblema(days: DraftDay[]): string | null {
+function primeiroProblema(
+  days: DraftDay[],
+  phases: DraftPhase[],
+): string | null {
   if (days.some((d) => d.exercises.length === 0)) {
     return "Todo dia precisa de pelo menos um exercício.";
   }
   for (const day of days) {
-    for (const ex of day.exercises) {
-      const res = PlanExerciseInputSchema.safeParse({
-        exerciseId: ex.exercise.id,
-        sets: ex.sets,
-        repScheme: ex.repScheme,
-        restSec: ex.restSec,
-        notes: null,
-      });
+    const inputs = toExercisesInput(day.exercises);
+    for (const [i, ex] of day.exercises.entries()) {
+      const res = PlanExerciseInputSchema.safeParse(inputs[i]);
       if (!res.success) {
         const issue = res.error.issues[0];
         const campo = CAMPO_LABEL[String(issue.path[0])] ?? String(issue.path[0]);
         return `${day.name || "Dia"} · ${ex.exercise.name}: confira ${campo}.`;
       }
     }
+  }
+  const fases = CreatePlanSchema.shape.phases.safeParse(toPhases(phases, days));
+  if (!fases.success) {
+    const issue = fases.error.issues[0];
+    const fase = phases[Number(issue.path[0])];
+    return fase
+      ? `Fase ${fase.name || "sem nome"}: confira nome, semanas e séries.`
+      : issue.message;
   }
   return null;
 }
@@ -104,14 +189,50 @@ function toDraft(plan: Plan): DraftDay[] {
     name: day.name,
     focus: day.focus ?? "",
     weekday: day.weekday,
-    exercises: day.exercises.map((pe) => ({
-      key: pe.id,
-      exercise: pe.exercise,
-      sets: pe.sets,
-      repScheme: pe.repScheme,
-      restSec: pe.restSec,
-    })),
+    exercises: day.exercises.map((pe, i) =>
+      toDraftExercise(pe, day.exercises[i - 1]),
+    ),
   }));
+}
+
+function toDraftExercise(
+  pe: PlanExercise,
+  anterior: PlanExercise | undefined,
+): DraftExercise {
+  return {
+    key: pe.id,
+    exercise: pe.exercise,
+    sets: pe.sets,
+    repScheme: pe.repScheme,
+    restSec: pe.restSec,
+    label: pe.label ?? "",
+    perSide: pe.perSide,
+    rirMin: pe.rirMin,
+    rirMax: pe.rirMax,
+    restMaxSec: pe.restMaxSec,
+    technique: pe.technique,
+    techniqueScope: pe.techniqueScope,
+    optional: pe.optional,
+    notes: pe.notes ?? "",
+    comAnterior:
+      Boolean(pe.supersetGroup) && pe.supersetGroup === anterior?.supersetGroup,
+  };
+}
+
+/**
+ * Tira um exercicio sem colar os vizinhos: se ele abria um bi-set, o seguinte
+ * passa a abrir — senao emendaria no exercicio que estava acima do bi-set.
+ */
+function removeExercise(
+  exercises: DraftExercise[],
+  key: string,
+): DraftExercise[] {
+  const i = exercises.findIndex((e) => e.key === key);
+  if (i < 0) return exercises;
+  const abria = !exercises[i].comAnterior;
+  return exercises
+    .map((e, j) => (j === i + 1 && abria ? { ...e, comAnterior: false } : e))
+    .filter((e) => e.key !== key);
 }
 
 export function PlanEditor({
@@ -127,13 +248,17 @@ export function PlanEditor({
     initial ? toDraft(initial) : [emptyDay(0)],
   );
   const [days, setDays] = useState<DraftDay[]>(firstDays);
+  const [startDate, setStartDate] = useState(initial?.startDate ?? "");
+  const [phases, setPhases] = useState<DraftPhase[]>(() =>
+    toDraftPhases(initial?.phases ?? [], firstDays),
+  );
   // Plano novo abre ja no primeiro dia; edicao comeca tudo fechado pra dar visao geral.
   const [openKey, setOpenKey] = useState<string | null>(
     initial ? null : (firstDays[0]?.key ?? null),
   );
   const [pickerFor, setPickerFor] = useState<string | null>(null);
 
-  const problema = primeiroProblema(days);
+  const problema = primeiroProblema(days, phases);
   const canSubmit = name.trim().length > 0 && days.length > 0 && !problema;
 
   function patchDay(key: string, patch: Partial<DraftDay>): void {
@@ -155,6 +280,7 @@ export function PlanEditor({
                   repScheme: DEFAULT_REP_SCHEME,
                   // O descanso ja vem calibrado por exercicio, vindo do seed.
                   restSec: exercise.defaultRestSec,
+                  ...SEM_DETALHES,
                 },
               ],
             }
@@ -187,17 +313,13 @@ export function PlanEditor({
     onSubmit({
       name: name.trim(),
       notes: notes.trim() || null,
+      startDate: startDate || null,
+      phases: toPhases(phases, days),
       days: days.map((d) => ({
         name: d.name.trim(),
         focus: d.focus.trim() || null,
         weekday: d.weekday,
-        exercises: d.exercises.map((ex) => ({
-          exerciseId: ex.exercise.id,
-          sets: ex.sets,
-          repScheme: ex.repScheme,
-          restSec: ex.restSec,
-          notes: null,
-        })),
+        exercises: toExercisesInput(d.exercises),
       })),
     });
   }
@@ -251,7 +373,7 @@ export function PlanEditor({
             }
             onRemoveExercise={(exKey) =>
               patchDay(day.key, {
-                exercises: day.exercises.filter((e) => e.key !== exKey),
+                exercises: removeExercise(day.exercises, exKey),
               })
             }
           />
@@ -274,6 +396,14 @@ export function PlanEditor({
           </button>
         ) : null}
       </div>
+
+      <PhasesEditor
+        startDate={startDate}
+        onStartDate={setStartDate}
+        phases={phases}
+        onPhases={setPhases}
+        days={days}
+      />
 
       {error ? (
         <p className="rounded-md border border-[var(--m-chest)]/40 bg-[var(--m-chest)]/10 px-3 py-2 text-sm text-[var(--m-chest)]">
@@ -399,10 +529,11 @@ function DayCard({
             onChange={(weekday) => onPatch({ weekday })}
           />
 
-          {day.exercises.map((ex) => (
+          {day.exercises.map((ex, i) => (
             <ExerciseRow
               key={ex.key}
               draft={ex}
+              temAnterior={i > 0}
               onPatch={(patch) => onPatchExercise(ex.key, patch)}
               onRemove={() => onRemoveExercise(ex.key)}
             />
@@ -422,17 +553,28 @@ function DayCard({
   );
 }
 
+const CAMPO_DETALHE =
+  "min-h-10 w-full rounded border bg-[var(--surface)] px-2 text-sm focus:border-[var(--muted)]";
+
 function ExerciseRow({
   draft,
+  temAnterior,
   onPatch,
   onRemove,
 }: {
   draft: DraftExercise;
+  /** O primeiro do dia nao tem com quem fazer bi-set. */
+  temAnterior: boolean;
   onPatch: (patch: Partial<DraftExercise>) => void;
   onRemove: () => void;
 }) {
   return (
-    <div className="rounded-md border bg-[var(--surface-2)] p-3">
+    <div
+      className={cn(
+        "rounded-md border bg-[var(--surface-2)] p-3",
+        draft.comAnterior && "ml-4 border-l-2 border-l-[var(--m-shoulders)]",
+      )}
+    >
       <div className="flex items-center gap-2">
         <span
           aria-hidden
@@ -440,7 +582,7 @@ function ExerciseRow({
           style={{ background: MUSCLE_META[draft.exercise.muscleGroup].color }}
         />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">
-          {draft.exercise.name}
+          {draft.label || draft.exercise.name}
         </span>
         <button
           type="button"
@@ -478,7 +620,193 @@ function ExerciseRow({
           />
         </MiniField>
       </div>
+
+      {temAnterior ? (
+        <Marcador
+          label="Bi-set com o exercício de cima"
+          checked={draft.comAnterior}
+          onChange={(comAnterior) => onPatch({ comAnterior })}
+        />
+      ) : null}
+
+      <details className="mt-1">
+        <summary className="flex min-h-10 cursor-pointer items-center text-xs text-[var(--muted)]">
+          Técnica e detalhes
+        </summary>
+        <DetalhesDoExercicio draft={draft} onPatch={onPatch} />
+      </details>
     </div>
+  );
+}
+
+/** Tudo que um exercicio simples nao precisa preencher. */
+function DetalhesDoExercicio({
+  draft,
+  onPatch,
+}: {
+  draft: DraftExercise;
+  onPatch: (patch: Partial<DraftExercise>) => void;
+}) {
+  return (
+    <div className="space-y-2.5 pt-1">
+      <div className="grid grid-cols-2 gap-2">
+        <MiniField label="Técnica">
+          <select
+            value={draft.technique ?? ""}
+            onChange={(e) =>
+              onPatch({
+                technique:
+                  TECHNIQUES.find((t) => t === e.target.value) ?? null,
+              })
+            }
+            className={CAMPO_DETALHE}
+          >
+            <option value="">Nenhuma</option>
+            {TECHNIQUES.map((t) => (
+              <option key={t} value={t}>
+                {TECHNIQUE_META[t].label}
+              </option>
+            ))}
+          </select>
+        </MiniField>
+        <MiniField label="Onde aplicar">
+          <select
+            value={draft.techniqueScope}
+            disabled={!draft.technique}
+            onChange={(e) =>
+              onPatch({
+                techniqueScope: e.target.value === "ALL" ? "ALL" : "LAST",
+              })
+            }
+            className={cn(CAMPO_DETALHE, "disabled:opacity-40")}
+          >
+            <option value="LAST">Só na última</option>
+            <option value="ALL">Em todas</option>
+          </select>
+        </MiniField>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        <MiniField label="Sobrando de">
+          <RirSelect
+            value={draft.rirMin}
+            // Preencher uma ponta preenche a outra: meia faixa nao existe.
+            onChange={(rirMin) =>
+              onPatch({
+                rirMin,
+                rirMax:
+                  rirMin === null ? null : Math.max(rirMin, draft.rirMax ?? 0),
+              })
+            }
+          />
+        </MiniField>
+        <MiniField label="Sobrando até">
+          <RirSelect
+            value={draft.rirMax}
+            onChange={(rirMax) =>
+              onPatch({
+                rirMax,
+                rirMin:
+                  rirMax === null
+                    ? null
+                    : Math.min(rirMax, draft.rirMin ?? rirMax),
+              })
+            }
+          />
+        </MiniField>
+        <MiniField label="Até (s)">
+          <input
+            inputMode="numeric"
+            placeholder="—"
+            aria-label="Descanso máximo em segundos"
+            value={draft.restMaxSec ?? ""}
+            onChange={(e) =>
+              onPatch({ restMaxSec: Number(e.target.value) || null })
+            }
+            className={cn(CAMPO_DETALHE, "text-center tabular-nums")}
+          />
+        </MiniField>
+      </div>
+
+      <MiniField label="Nome no plano">
+        <input
+          value={draft.label}
+          maxLength={80}
+          placeholder={draft.exercise.name}
+          onChange={(e) => onPatch({ label: e.target.value })}
+          className={CAMPO_DETALHE}
+        />
+      </MiniField>
+      <MiniField label="Como fazer">
+        <textarea
+          rows={2}
+          maxLength={500}
+          value={draft.notes}
+          onChange={(e) => onPatch({ notes: e.target.value })}
+          className={cn(CAMPO_DETALHE, "py-2")}
+        />
+      </MiniField>
+
+      <div className="flex flex-wrap gap-x-5">
+        <Marcador
+          label="Por lado (perna ou braço)"
+          checked={draft.perSide}
+          onChange={(perSide) => onPatch({ perSide })}
+        />
+        <Marcador
+          label="Opcional"
+          checked={draft.optional}
+          onChange={(optional) => onPatch({ optional })}
+        />
+      </div>
+    </div>
+  );
+}
+
+function RirSelect({
+  value,
+  onChange,
+}: {
+  value: number | null;
+  onChange: (rir: number | null) => void;
+}) {
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(e) =>
+        onChange(e.target.value === "" ? null : Number(e.target.value))
+      }
+      className={CAMPO_DETALHE}
+    >
+      <option value="">—</option>
+      {Array.from({ length: MAX_RIR + 1 }, (_, n) => (
+        <option key={n} value={n}>
+          {n}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function Marcador({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="mt-1 flex min-h-10 items-center gap-2 text-xs text-[var(--muted)]">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="size-4 accent-[var(--chalk)]"
+      />
+      {label}
+    </label>
   );
 }
 
