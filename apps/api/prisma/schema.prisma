@@ -74,6 +74,12 @@ model WorkoutPlan {
   source    String    @default("MANUAL") // MANUAL | AI
   notes     String?
   isActive  Boolean   @default(false)
+  // Primeiro dia da semana 1. So data: e um dia do calendario de quem treina,
+  // nao um instante. null ate o plano ser ativado pela primeira vez.
+  startDate DateTime? @db.Date
+  // Fases por semana (PlanPhase em packages/shared). JSON e nao tabela: sao
+  // sempre lidas e gravadas inteiras com o plano, e nada consulta por elas.
+  phases    Json      @default("[]")
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   days      PlanDay[]
@@ -111,6 +117,21 @@ model PlanExercise {
   sets       Int
   repScheme  String // "8-12"
   restSec    Int
+  // Nome no plano quando o da biblioteca nao descreve a variacao prescrita.
+  label          String?
+  // As reps sao por lado ("8-12 por perna").
+  perSide        Boolean @default(false)
+  // Repeticoes sobrando (RIR), em faixa. 0 = ate a falha.
+  rirMin         Int?
+  rirMax         Int?
+  // Teto do descanso em faixa ("2 a 3 min"); restSec e o piso.
+  restMaxSec     Int?
+  // Vizinhos com a mesma letra formam um bi-set.
+  supersetGroup  String? // A..J
+  technique      String? // DROP_SET | REST_PAUSE | PARTIALS
+  techniqueScope String  @default("LAST") // LAST | ALL
+  // Pode ser pulado se o tempo apertar.
+  optional       Boolean @default(false)
   notes      String?
 
   @@index([planDayId])
@@ -165,6 +186,12 @@ model SetLog {
   weightKg   Float?
   reps       Int?
   rpe        Float?
+  // O que veio depois da falha: [{ weightKg, reps }] do drop set/rest-pause.
+  // Fica DENTRO da serie, e nao em linhas novas, porque um drop set e uma serie
+  // so: em linhas, ele contaria como varias no XP e a carga mais leve da ultima
+  // queda viraria a "ultima carga" do exercicio.
+  drops       Json    @default("[]")
+  partialReps Int?
   completed  Boolean        @default(true)
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt

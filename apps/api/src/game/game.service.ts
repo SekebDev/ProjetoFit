@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { Achievement, Game, SessionReward } from "@workout/shared";
+import { setVolumeSql } from "../common/set-volume";
 import { PrismaService } from "../prisma/prisma.service";
 import { loadStreak } from "../progress/streak-query";
 import { ACHIEVEMENTS, type AchievementDef } from "./catalog";
@@ -90,7 +91,7 @@ function totaisQuery(
         WHERE "userId" = ${userId} AND "finishedAt" IS NOT NULL
       ) AS "sessions",
       COALESCE((
-        SELECT sum(sl.reps * sl."weightKg")
+        SELECT sum(${setVolumeSql("sl")})
           FROM "SetLog" sl
           JOIN "WorkoutSession" s ON s.id = sl."sessionId"
          WHERE s."userId" = ${userId}

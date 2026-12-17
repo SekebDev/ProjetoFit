@@ -43,10 +43,33 @@ function buildDaysCreate(input: CreatePlanInput) {
           sets: pe.sets,
           repScheme: pe.repScheme,
           restSec: pe.restSec,
+          label: pe.label ?? null,
+          perSide: pe.perSide ?? false,
+          rirMin: pe.rirMin ?? null,
+          rirMax: pe.rirMax ?? null,
+          restMaxSec: pe.restMaxSec ?? null,
+          supersetGroup: pe.supersetGroup ?? null,
+          technique: pe.technique ?? null,
+          techniqueScope: pe.techniqueScope ?? "LAST",
+          optional: pe.optional ?? false,
           notes: pe.notes,
         })),
       },
     })),
+  };
+}
+
+/**
+ * Inicio e fases. `undefined` passa adiante de proposito: o Prisma entende como
+ * "nao mexe", que e o certo pra um cliente antigo editando um plano com fases.
+ */
+function buildProgram(input: CreatePlanInput) {
+  return {
+    startDate:
+      typeof input.startDate === "string"
+        ? new Date(input.startDate)
+        : input.startDate,
+    phases: input.phases,
   };
 }
 
@@ -269,6 +292,7 @@ export class PlansService {
         name: input.name,
         notes: input.notes,
         source,
+        ...buildProgram(input),
         days: buildDaysCreate(input),
       },
       include: PLAN_INCLUDE,
@@ -316,6 +340,7 @@ export class PlansService {
         data: {
           name: input.name,
           notes: input.notes,
+          ...buildProgram(input),
           days: buildDaysCreate(input),
         },
         include: PLAN_INCLUDE,
@@ -343,7 +368,7 @@ export class PlansService {
     return this.prisma.$transaction(async (tx) => {
       const owned = await tx.workoutPlan.findFirst({
         where: { id, userId },
-        select: { id: true },
+        select: { id: true, startDate: true },
       });
       if (!owned) {
         throw new NotFoundException("Plano não encontrado");
@@ -356,7 +381,10 @@ export class PlansService {
       });
       const row = await tx.workoutPlan.update({
         where: { id },
-        data: { isActive: true },
+        // A semana 1 comeca na primeira ativacao. Reativar nao reinicia: quem
+        // trocou de plano e voltou continua de onde estava (e pode mudar a data
+        // no editor).
+        data: { isActive: true, startDate: owned.startDate ?? new Date() },
         include: PLAN_INCLUDE,
       });
       return toPlan(row as PlanRow);

@@ -9,6 +9,7 @@ import {
   type Streak,
   type WeeklyVolume,
 } from "@workout/shared";
+import { setVolumeSql } from "../common/set-volume";
 import { PrismaService } from "../prisma/prisma.service";
 import { computeDeload } from "./deload";
 import { loadStreak } from "./streak-query";
@@ -104,7 +105,7 @@ export class ProgressService {
         s.id                                 AS "sessionId",
         s.date                               AS "date",
         MAX(l."weightKg")::float8            AS "maxWeightKg",
-        SUM(l.reps * l."weightKg")::float8   AS "volume",
+        SUM(${setVolumeSql("l")})::float8   AS "volume",
         COALESCE(SUM(l.reps), 0)::int        AS "totalReps",
         COUNT(*)::int                        AS "setCount"
       FROM "SetLog" l
@@ -200,7 +201,7 @@ export class ProgressService {
       SELECT
         (date_trunc('week', (s.date AT TIME ZONE 'UTC') AT TIME ZONE ${tz})
           AT TIME ZONE ${tz})                             AS "weekStart",
-        COALESCE(SUM(l.reps * l."weightKg"), 0)::float8   AS "volume",
+        COALESCE(SUM(${setVolumeSql("l")}), 0)::float8   AS "volume",
         COUNT(DISTINCT s.id)::int                         AS "sessionCount"
       FROM "WorkoutSession" s
       LEFT JOIN "SetLog" l ON l."sessionId" = s.id AND l.completed = true
@@ -232,7 +233,8 @@ export class ProgressService {
   private async records(userId: string): Promise<PersonalRecord[]> {
     const rows = await this.prisma.$queryRaw<RecordRow[]>`
       WITH logs AS (
-        SELECT l."exerciseId", l."weightKg", l.reps, s.id AS "sessionId", s.date
+        SELECT l."exerciseId", l."weightKg", ${setVolumeSql("l")} AS set_vol,
+               s.id AS "sessionId", s.date
         FROM "SetLog" l
         JOIN "WorkoutSession" s ON s.id = l."sessionId"
         WHERE s."userId" = ${userId}
@@ -246,7 +248,7 @@ export class ProgressService {
         ORDER BY "exerciseId", "weightKg" DESC, date ASC
       ),
       session_vol AS (
-        SELECT "exerciseId", "sessionId", date, SUM(reps * "weightKg") AS vol
+        SELECT "exerciseId", "sessionId", date, SUM(set_vol) AS vol
         FROM logs
         GROUP BY "exerciseId", "sessionId", date
       ),

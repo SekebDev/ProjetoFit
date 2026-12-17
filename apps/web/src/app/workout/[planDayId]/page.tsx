@@ -5,12 +5,22 @@ import { ArrowLeft, Flag } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { LastLoad, Session, SessionReward } from "@workout/shared";
+import {
+  applyPhase,
+  groupSupersets,
+  phaseForWeek,
+  planWeek,
+  type LastLoad,
+  type Session,
+  type SessionReward,
+} from "@workout/shared";
+import { ExerciseBlock } from "@/components/ExerciseBlock";
 import { Mascot } from "@/components/Mascot";
-import { SetLogger } from "@/components/SetLogger";
 import { fireConfetti } from "@/lib/rackie/confetti";
 import { pickPhrase, type RackieContext } from "@/lib/rackie/phrases";
 import { useAuth } from "@/lib/auth";
+import { describePhase } from "@/lib/prescription";
+import { diaLocal } from "@/lib/timezone";
 import {
   useFinishSession,
   useLastLoads,
@@ -62,7 +72,14 @@ function Treino({
   // Suaviza a troca entre o botao "Encerrar" e o formulario de confirmacao.
   const [confirmRef] = useAutoAnimate<HTMLDivElement>();
 
-  const dia = session.planDay;
+  // A fase e a do dia em que o treino COMECOU: virar a meia-noite treinando nao
+  // pode mudar a prescricao na mao de quem esta no meio dela.
+  const semana = planWeek(
+    session.program?.startDate,
+    diaLocal(new Date(session.date)),
+  );
+  const fase = phaseForWeek(session.program?.phases, semana);
+  const dia = session.planDay ? applyPhase(session.planDay, fase) : null;
   const encerrada = session.finishedAt !== null;
 
   // O plano foi editado durante a sessao: a FK virou null (SetNull) pra nao
@@ -106,17 +123,28 @@ function Treino({
           {dia.focus ? `${dia.focus} · ` : ""}
           {feitas}/{prescritas} séries
         </p>
+        {fase ? (
+          <div className="mt-3 rounded-md border border-[var(--m-shoulders)]/40 bg-[var(--m-shoulders)]/10 px-3 py-2 text-xs leading-relaxed">
+            <p className="font-semibold text-[var(--m-shoulders)]">
+              Semana {semana} · {fase.name}
+            </p>
+            {/* As series abaixo ja vem ajustadas; aqui e so o porque. */}
+            <p className="text-[var(--muted)]">
+              {fase.notes ?? describePhase(fase, () => undefined).join(" · ")}
+            </p>
+          </div>
+        ) : null}
       </header>
 
       <ul className="space-y-3">
-        {dia.exercises.map((pe) => (
-          <SetLogger
-            key={pe.id}
-            planExercise={pe}
+        {groupSupersets(dia.exercises).map((block) => (
+          <ExerciseBlock
+            key={block.items[0].id}
+            block={block}
             sessionId={session.id}
             planDayId={planDayId}
-            lastLoad={lastLoads.find((l) => l.exercise.id === pe.exercise.id)}
-            logs={session.setLogs.filter((l) => l.exerciseId === pe.exercise.id)}
+            lastLoads={lastLoads}
+            setLogs={session.setLogs}
             disabled={finish.isPending}
           />
         ))}
