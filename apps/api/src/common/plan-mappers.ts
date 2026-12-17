@@ -1,4 +1,11 @@
-import type { Exercise, Plan, PlanDay } from "@workout/shared";
+import type {
+  Exercise,
+  Plan,
+  PlanDay,
+  PlanExercise,
+  PlanPhase,
+  PlanProgram,
+} from "@workout/shared";
 
 // Linha do Prisma -> tipo publico. Ficam aqui, e nao dentro de um service, porque
 // tanto /plans quanto /sessions devolvem o dia de treino: a sessao precisa da
@@ -29,12 +36,26 @@ export interface PlanDayRow {
     sets: number;
     repScheme: string;
     restSec: number;
+    label: string | null;
+    perSide: boolean;
+    rirMin: number | null;
+    rirMax: number | null;
+    restMaxSec: number | null;
+    supersetGroup: string | null;
+    technique: string | null;
+    techniqueScope: string;
+    optional: boolean;
     notes: string | null;
     exercise: ExerciseRow;
   }[];
 }
 
-export interface PlanRow {
+export interface PlanProgramRow {
+  startDate: Date | null;
+  phases: unknown;
+}
+
+export interface PlanRow extends PlanProgramRow {
   id: string;
   name: string;
   source: string;
@@ -72,9 +93,26 @@ export function toPlanDay(row: PlanDayRow): PlanDay {
       sets: pe.sets,
       repScheme: pe.repScheme,
       restSec: pe.restSec,
+      label: pe.label,
+      perSide: pe.perSide,
+      rirMin: pe.rirMin,
+      rirMax: pe.rirMax,
+      restMaxSec: pe.restMaxSec,
+      supersetGroup: pe.supersetGroup as PlanExercise["supersetGroup"],
+      technique: pe.technique as PlanExercise["technique"],
+      techniqueScope: pe.techniqueScope as PlanExercise["techniqueScope"],
+      optional: pe.optional,
       notes: pe.notes,
       exercise: toExercise(pe.exercise),
     })),
+  };
+}
+
+export function toProgram(row: PlanProgramRow): PlanProgram {
+  return {
+    startDate: row.startDate?.toISOString().slice(0, 10) ?? null,
+    // So entra no banco pelo CreatePlanSchema, que ja validou cada fase.
+    phases: row.phases as PlanPhase[],
   };
 }
 
@@ -85,6 +123,7 @@ export function toPlan(row: PlanRow): Plan {
     source: row.source as Plan["source"],
     notes: row.notes,
     isActive: row.isActive,
+    ...toProgram(row),
     createdAt: row.createdAt.toISOString(),
     days: row.days.map(toPlanDay),
   };

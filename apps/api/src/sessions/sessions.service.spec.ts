@@ -21,6 +21,7 @@ const planDayCompleto = {
   name: "Push",
   focus: null,
   order: 0,
+  plan: { startDate: null, phases: [] },
   exercises: [
     {
       id: "pe1",

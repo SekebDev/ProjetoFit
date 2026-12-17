@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ExerciseSchema } from "./exercise";
 import { SessionRewardSchema } from "./game";
-import { MAX_SETS, PlanDaySchema } from "./plan";
+import { MAX_SETS, PlanDaySchema, PlanProgramSchema } from "./plan";
 import { TimeZoneSchema } from "./progress";
 
 /** Limites de sanidade — evitam payloads absurdos e travam a UI num range util. */
@@ -10,6 +10,8 @@ export const MAX_REPS = 100;
 /** Escala RPE padrao de treino: 5 a 10, em passos de 0,5. */
 export const MIN_RPE = 5;
 export const MAX_RPE = 10;
+/** Quantas quedas (drop set) ou retomadas (rest-pause) cabem numa serie. */
+export const MAX_DROPS = 6;
 
 // ---------- entrada ----------
 
@@ -21,6 +23,13 @@ export const StartSessionSchema = z.object({
   planDayId: PlanDayIdSchema,
 });
 export type StartSessionInput = z.infer<typeof StartSessionSchema>;
+
+/** Cada trecho feito depois da falha: queda do drop set ou retomada do rest-pause. */
+export const SetDropSchema = z.object({
+  weightKg: z.number().min(0).max(MAX_WEIGHT_KG).nullable(),
+  reps: z.number().int().min(0).max(MAX_REPS),
+});
+export type SetDrop = z.infer<typeof SetDropSchema>;
 
 // weightKg/reps/rpe sao nullable, nao opcionais: registrar uma serie sem carga
 // (peso corporal) ou sem RPE e normal, mas o campo tem que vir explicito.
@@ -35,9 +44,12 @@ export const LogSetSchema = z.object({
     .max(MAX_RPE)
     .refine((v) => Number.isInteger(v * 2), "O RPE vai de 0,5 em 0,5")
     .nullable(),
+  drops: z.array(SetDropSchema).max(MAX_DROPS).default([]),
+  /** Repeticoes parciais no fim da serie, alem das completas de `reps`. */
+  partialReps: z.number().int().min(0).max(MAX_REPS).nullable().default(null),
   completed: z.boolean(),
 });
-export type LogSetInput = z.infer<typeof LogSetSchema>;
+export type LogSetInput = z.input<typeof LogSetSchema>;
 
 /** PATCH /sessions/:id/finish — a duracao o servidor calcula, nao o cliente. */
 export const FinishSessionSchema = z.object({
@@ -60,6 +72,8 @@ export const SetLogSchema = z.object({
   weightKg: z.number().nullable(),
   reps: z.number().int().nullable(),
   rpe: z.number().nullable(),
+  drops: z.array(SetDropSchema),
+  partialReps: z.number().int().nullable(),
   completed: z.boolean(),
   createdAt: z.string(),
 });
@@ -72,7 +86,10 @@ export const SessionSchema = z.object({
   planDayId: z.string().nullable(),
   // O dia inteiro, com a prescricao (series, reps, descanso) e os exercicios:
   // e o que a tela de treino renderiza. Sem isto ela nao teria o que mostrar.
+  // Vem como esta no plano, SEM o ajuste da fase: quem sabe que dia e hoje pra
+  // quem treina e o cliente, e ele aplica a fase com o `program` abaixo.
   planDay: PlanDaySchema.nullable(),
+  program: PlanProgramSchema.nullable(),
   date: z.string(),
   /** null = sessao em aberto. */
   finishedAt: z.string().nullable(),

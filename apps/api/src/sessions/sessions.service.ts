@@ -11,10 +11,16 @@ import type {
   LogSetInput,
   Session,
   SessionSummary,
+  SetDrop,
   SetLog,
   StartSessionInput,
 } from "@workout/shared";
-import { toPlanDay, type PlanDayRow } from "../common/plan-mappers";
+import {
+  toPlanDay,
+  toProgram,
+  type PlanDayRow,
+  type PlanProgramRow,
+} from "../common/plan-mappers";
 import { GameService } from "../game/game.service";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -29,6 +35,7 @@ const SESSION_INCLUDE = {
   planDay: {
     include: {
       exercises: { orderBy: { order: "asc" }, include: { exercise: true } },
+      plan: { select: { startDate: true, phases: true } },
     },
   },
   setLogs: { orderBy: [{ exerciseId: "asc" }, { setNumber: "asc" }] },
@@ -41,6 +48,8 @@ interface SetLogRow {
   weightKg: number | null;
   reps: number | null;
   rpe: number | null;
+  drops: unknown;
+  partialReps: number | null;
   completed: boolean;
   createdAt: Date;
 }
@@ -52,7 +61,7 @@ interface SessionRow {
   finishedAt: Date | null;
   durationSec: number | null;
   notes: string | null;
-  planDay: PlanDayRow | null;
+  planDay: (PlanDayRow & { plan: PlanProgramRow }) | null;
   setLogs: SetLogRow[];
 }
 
@@ -64,6 +73,9 @@ function toSetLog(row: SetLogRow): SetLog {
     weightKg: row.weightKg,
     reps: row.reps,
     rpe: row.rpe,
+    // So entra no banco pelo LogSetSchema, que ja validou.
+    drops: row.drops as SetDrop[],
+    partialReps: row.partialReps,
     completed: row.completed,
     createdAt: row.createdAt.toISOString(),
   };
@@ -74,6 +86,7 @@ function toSession(row: SessionRow): Session {
     id: row.id,
     planDayId: row.planDayId,
     planDay: row.planDay ? toPlanDay(row.planDay) : null,
+    program: row.planDay ? toProgram(row.planDay.plan) : null,
     date: row.date.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
     durationSec: row.durationSec,
@@ -211,12 +224,16 @@ export class SessionsService {
           weightKg: input.weightKg,
           reps: input.reps,
           rpe: input.rpe,
+          drops: input.drops ?? [],
+          partialReps: input.partialReps ?? null,
           completed: input.completed,
         },
         update: {
           weightKg: input.weightKg,
           reps: input.reps,
           rpe: input.rpe,
+          drops: input.drops ?? [],
+          partialReps: input.partialReps ?? null,
           completed: input.completed,
         },
       });

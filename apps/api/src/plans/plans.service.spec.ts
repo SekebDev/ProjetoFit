@@ -215,7 +215,7 @@ describe("PlansService", () => {
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "pl1" },
-          data: { isActive: true },
+          data: expect.objectContaining({ isActive: true }),
         }),
       );
       expect(plan.isActive).toBe(true);
